@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>ShiftCal</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Noto Sans JP','Hiragino Kaku Gothic ProN',sans-serif;color:#2D2D2D;background:#FAFAF8;-webkit-tap-highlight-color:transparent}
+.sc{transition:transform .08s,background .15s}.sc:active{transform:scale(.9)}
+table{border-spacing:0;width:100%}
+::-webkit-scrollbar{width:3px;height:3px}::-webkit-scrollbar-thumb{background:#DDD;border-radius:3px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}.rh{animation:pulse 1.2s infinite}
+@keyframes slideUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
+button{-webkit-appearance:none;appearance:none}
+input{-webkit-appearance:none;appearance:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useRef,useEffect} = React;
+
+const USERS=[
+  {id:"sister",name:"お姉ちゃん",color:"#FF8C61",emoji:"🧡"},
+  {id:"manager",name:"店長",color:"#6B8EAE",emoji:"👔"},
+];
+
+const DEFAULT_STATUSES=[
+  {key:"s1",symbol:"◎",color:"#E85D75",bg:"#FFF5F6",darkBg:"#FDEAED",label:"OK",hasMemo:false},
+  {key:"s2",symbol:"◯",color:"#E8A87C",bg:"#FFF8F3",darkBg:"#FDECD8",label:"△",hasMemo:false},
+  {key:"s3",symbol:"✕",color:"#AAAAAA",bg:"#F5F5F5",darkBg:"#E8E8E8",label:"NG",hasMemo:false},
+  {key:"s4",symbol:"★",color:"#6B8EAE",bg:"#EDF3F8",darkBg:"#D5E4EF",label:"予定",hasMemo:true},
+  {key:"none",symbol:"ー",color:"#D5D5D5",bg:"transparent",darkBg:"#F0F0F0",label:"消去",hasMemo:false},
+];
+
+const COLOR_OPTIONS=["#E85D75","#E8A87C","#AAAAAA","#6B8EAE","#7CB87A","#C187D4","#E8C84A","#FF8C61"];
+const SYMBOL_OPTIONS=["◎","◯","✕","★","●","▲","■","♡","♪","☆","◇","△"];
+const HOURS=Array.from({length:24},(_,i)=>i);
+
+function getWeekDates(baseDate){
+  const d=new Date(baseDate);const day=d.getDay();
+  const mon=new Date(d);mon.setDate(d.getDate()-((day+6)%7));
+  return Array.from({length:7},(_,i)=>{const x=new Date(mon);x.setDate(mon.getDate()+i);return x;});
+}
+function fmt(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;}
+function fmtMonth(d){return `${d.getFullYear()}年${d.getMonth()+1}月`;}
+const DAY_LABELS=["月","火","水","木","金","土","日"];
+const DAY_COLORS=["#444","#444","#444","#444","#444","#6B8EAE","#E85D75"];
+
+const STORAGE_KEY="shiftcal_data";
+const STATUSES_KEY="shiftcal_statuses";
+
+function loadData(){
+  try{const d=localStorage.getItem(STORAGE_KEY);return d?JSON.parse(d):null;}catch(e){return null;}
+}
+function saveData(d){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(d));}catch(e){}}
+function loadStatuses(){
+  try{const d=localStorage.getItem(STATUSES_KEY);return d?JSON.parse(d):null;}catch(e){return null;}
+}
+function saveStatuses(d){try{localStorage.setItem(STATUSES_KEY,JSON.stringify(d));}catch(e){}}
+
+function genInit(){
+  const data={};
+  getWeekDates(new Date()).forEach((date)=>{
+    const k=fmt(date);data[k]={};
+    HOURS.forEach(h=>{data[k][h]={status:"none",memo:""};});
+  });
+  return data;
+}
+
+function App(){
+  const [currentUser,setCurrentUser]=useState("sister");
+  const [baseDate,setBaseDate]=useState(new Date());
+  const [slots,setSlots]=useState(()=>loadData()||genInit());
+  const [statuses,setStatuses]=useState(()=>loadStatuses()||DEFAULT_STATUSES);
+  const [activeStatus,setActiveStatus]=useState("s1");
+  const [deleteMode,setDeleteMode]=useState(false);
+  const [rangeStart,setRangeStart]=useState(null);
+  const [preview,setPreview]=useState(null);
+  const [memoModal,setMemoModal]=useState(null);
+  const [memoText,setMemoText]=useState("");
+  const [showStatusEditor,setShowStatusEditor]=useState(false);
+  const [editingStatus,setEditingStatus]=useState(null);
+  const tableRef=useRef(null);
+
+  useEffect(()=>{saveData(slots);},[slots]);
+  useEffect(()=>{saveStatuses(statuses);},[statuses]);
+
+  const weekDates=getWeekDates(baseDate);
+  const today=new Date();const todayStr=fmt(today);
+
+  const prevWeek=()=>{const d=new Date(baseDate);d.setDate(d.getDate()-7);setBaseDate(d);rr();};
+  const nextWeek=()=>{const d=new Date(baseDate);d.setDate(d.getDate()+7);setBaseDate(d);rr();};
+  const rr=()=>{setRangeStart(null);setPreview(null);setMemoModal(null);};
+
+  const getInfo=(key)=>statuses.find(s=>s.key===key)||statuses[4];
+  const activeInfo=getInfo(activeStatus);
+  const isActiveHasMemo=statuses.find(s=>s.key===activeStatus)?.hasMemo;
+
+  const selectStatus=(key)=>{setActiveStatus(key);setDeleteMode(false);setRangeStart(null);setPreview(null);};
+  const enableDelete=()=>{setDeleteMode(true);setActiveStatus("none");setRangeStart(null);setPreview(null);};
+
+  const handleDelete=(dateStr,hour)=>{
+    const cell=slots[dateStr]?.[hour];if(!cell||cell.status==="none")return;
+    const memo=cell.memo;const status=cell.status;
+    setSlots(prev=>{
+      const u={...prev,[dateStr]:{...(prev[dateStr]||{})}};
+      if(memo){HOURS.forEach(h=>{const c=u[dateStr][h];if(c&&c.status===status&&c.memo===memo)u[dateStr][h]={status:"none",memo:""};});}
+      else{u[dateStr][hour]={status:"none",memo:""};}
+      return u;
+    });
+  };
+
+  const handleCellClick=(dateStr,hour)=>{
+    if(deleteMode){handleDelete(dateStr,hour);return;}
+    if(!rangeStart){setRangeStart({dateStr,hour});setPreview({dateStr,startH:hour,endH:hour});}
+    else if(rangeStart.dateStr===dateStr){
+      const sH=Math.min(rangeStart.hour,hour);const eH=Math.max(rangeStart.hour,hour);
+      if(isActiveHasMemo){
+        setSlots(prev=>{const u={...prev,[dateStr]:{...(prev[dateStr]||{})}};for(let h=sH;h<=eH;h++)u[dateStr][h]={status:activeStatus,memo:""};return u;});
+        setMemoModal({dateStr,startH:sH,endH:eH});setMemoText("");
+      }else{
+        setSlots(prev=>{const u={...prev,[dateStr]:{...(prev[dateStr]||{})}};for(let h=sH;h<=eH;h++)u[dateStr][h]={status:activeStatus,memo:""};return u;});
+      }
+      setRangeStart(null);setPreview(null);
+    }else{setRangeStart({dateStr,hour});setPreview({dateStr,startH:hour,endH:hour});}
+  };
+
+  const handleCellHover=(dateStr,hour)=>{
+    if(rangeStart&&rangeStart.dateStr===dateStr&&!deleteMode)
+      setPreview({dateStr,startH:Math.min(rangeStart.hour,hour),endH:Math.max(rangeStart.hour,hour)});
+  };
+
+  const cancelRange=()=>{setRangeStart(null);setPreview(null);};
+  const isInPreview=(ds,h)=>preview&&preview.dateStr===ds&&h>=preview.startH&&h<=preview.endH;
+  const isRangeStartCell=(ds,h)=>rangeStart&&rangeStart.dateStr===ds&&rangeStart.hour===h;
+
+  const saveMemo=()=>{
+    if(!memoModal)return;
+    setSlots(prev=>{const u={...prev,[memoModal.dateStr]:{...(prev[memoModal.dateStr]||{})}};
+    for(let h=memoModal.startH;h<=memoModal.endH;h++)u[memoModal.dateStr][h]={...u[memoModal.dateStr][h],memo:memoText};return u;});
+    setMemoModal(null);setMemoText("");
+  };
+  const skipMemo=()=>{setMemoModal(null);setMemoText("");};
+
+  const startEditStatus=(s)=>setEditingStatus({...s});
+  const saveEditStatus=()=>{if(!editingStatus)return;setStatuses(prev=>prev.map(s=>s.key===editingStatus.key?editingStatus:s));setEditingStatus(null);};
+  const toggleHasMemo=()=>{if(!editingStatus)return;setEditingStatus({...editingStatus,hasMemo:!editingStatus.hasMemo});};
+
+  const monthLabel=[...new Set(weekDates.map(d=>fmtMonth(d)))].join(" / ");
+  const weekStats=statuses.filter(s=>s.key!=="none").map(s=>({...s,count:weekDates.reduce((sum,d)=>sum+HOURS.filter(h=>(slots[fmt(d)]?.[h]?.status)===s.key).length,0)}));
+
+  useEffect(()=>{if(tableRef.current){const row=tableRef.current.querySelector('[data-hour="8"]');if(row)row.scrollIntoView({block:"start",behavior:"auto"});}},[]);
+
+  const getInstruction=()=>{
+    if(deleteMode)return"🗑 削除：消したいセルをタップ";
+    if(memoModal)return"📝 予定の内容を入力";
+    if(rangeStart)return rangeStart.hour+":00 から → 終了をタップ";
+    if(isActiveHasMemo)return activeInfo.symbol+" 開始→終了→メモ入力";
+    return"色を選んで → 開始 → 終了";
+  };
+
+  // Ensure slots exist for current week
+  weekDates.forEach(d=>{const k=fmt(d);if(!slots[k]){const ns={...slots};ns[k]={};HOURS.forEach(h=>{ns[k][h]={status:"none",memo:""};});setSlots(ns);}});
+
+  return(
+    <div style={{minHeight:"100vh",background:"#FAFAF8"}}>
+      {/* Header */}
+      <header style={{background:"white",borderBottom:"1px solid #EDEDED",padding:"10px 14px",position:"sticky",top:0,zIndex:50,boxShadow:"0 1px 6px rgba(0,0,0,.03)"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
+          <div style={{display:"flex",alignItems:"center",gap:7}}>
+            <span style={{fontSize:18}}>📅</span>
+            <span style={{fontWeight:800,fontSize:14}}>ShiftCal</span>
+          </div>
+          <div style={{display:"flex",gap:3,background:"#F5F0EB",borderRadius:16,padding:2}}>
+            {USERS.map(u=>(
+              <button key={u.id} onClick={()=>setCurrentUser(u.id)} style={{padding:"4px 11px",borderRadius:14,border:"none",cursor:"pointer",fontSize:11,fontWeight:600,fontFamily:"inherit",background:currentUser===u.id?"white":"transparent",color:currentUser===u.id?u.color:"#AAA",boxShadow:currentUser===u.id?"0 1px 3px rgba(0,0,0,.08)":"none"}}>{u.emoji} {u.name}</button>
+            ))}
+          </div>
+        </div>
+        {/* Status buttons */}
+        <div style={{display:"flex",gap:4,marginBottom:8,alignItems:"center"}}>
+          {statuses.filter(s=>s.key!=="none").map(s=>(
+            <button key={s.key} onClick={()=>selectStatus(s.key)} style={{flex:1,padding:"7px 0",borderRadius:10,border:"none",cursor:"pointer",fontFamily:"inherit",fontSize:10,fontWeight:700,background:!deleteMode&&activeStatus===s.key?s.darkBg:"#F7F7F5",color:!deleteMode&&activeStatus===s.key?s.color:"#CCC",boxShadow:!deleteMode&&activeStatus===s.key?"0 0 0 2px "+s.color:"none",transition:"all .15s",display:"flex",flexDirection:"column",alignItems:"center",gap:1}}>
+              <span style={{fontSize:15}}>{s.symbol}</span>
+              <span style={{fontSize:8}}>{s.label}</span>
+            </button>
+          ))}
+          <button onClick={enableDelete} style={{flex:1,padding:"7px 0",borderRadius:10,border:"none",cursor:"pointer",fontFamily:"inherit",fontSize:10,fontWeight:700,background:deleteMode?"#FFE5E5":"#F7F7F5",color:deleteMode?"#D44":"#CCC",boxShadow:deleteMode?"0 0 0 2px #D44":"none",transition:"all .15s",display:"flex",flexDirection:"column",alignItems:"center",gap:1}}>
+            <span style={{fontSize:15}}>🗑</span><span style={{fontSize:8}}>削除</span>
+          </button>
+          <button onClick={()=>setShowStatusEditor(true)} style={{width:32,height:46,borderRadius:10,border:"1px dashed #DDD",background:"transparent",cursor:"pointer",fontSize:14,color:"#CCC",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>⚙</button>
+        </div>
+        {/* Week nav */}
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+          <button onClick={prevWeek} style={{background:"none",border:"1px solid #E8E8E8",borderRadius:6,cursor:"pointer",padding:"4px 8px",fontSize:12,color:"#999",fontFamily:"inherit"}}>‹ 前週</button>
+          {rangeStart?(
+            <div style={{display:"flex",alignItems:"center",gap:6}}>
+              <span className="rh" style={{fontSize:11,fontWeight:700,color:deleteMode?"#D44":activeInfo.color}}>{rangeStart.hour}:00 → 終了をタップ</span>
+              <button onClick={cancelRange} style={{background:"#F5F0EB",border:"none",borderRadius:6,cursor:"pointer",padding:"3px 8px",fontSize:10,color:"#999",fontFamily:"inherit"}}>取消</button>
+            </div>
+          ):(
+            <span style={{fontSize:12,fontWeight:700,color:"#444"}}>{monthLabel}</span>
+          )}
+          <button onClick={nextWeek} style={{background:"none",border:"1px solid #E8E8E8",borderRadius:6,cursor:"pointer",padding:"4px 8px",fontSize:12,color:"#999",fontFamily:"inherit"}}>次週 ›</button>
+        </div>
+      </header>
+
+      {/* Table */}
+      <div ref={tableRef} style={{overflow:"auto",height:"calc(100vh - 230px)"}}>
+        <table style={{background:"white"}}>
+          <thead>
+            <tr style={{position:"sticky",top:0,zIndex:10,background:"white",borderBottom:"2px solid #EDEDED"}}>
+              <th style={{width:48,padding:"6px 0",fontSize:10,fontWeight:600,color:"#CCC",position:"sticky",left:0,background:"white",zIndex:11,borderRight:"1px solid #F0F0F0"}}>時間</th>
+              {weekDates.map((date,i)=>{const isToday=fmt(date)===todayStr;return(
+                <th key={i} style={{padding:"5px 0",textAlign:"center",minWidth:40,background:isToday?"#FFF8F5":"white"}}>
+                  <div style={{fontSize:10,fontWeight:700,color:DAY_COLORS[i]}}>{DAY_LABELS[i]}</div>
+                  <div style={{fontSize:15,fontWeight:isToday?900:600,color:isToday?"#FF8C61":DAY_COLORS[i]}}>{date.getDate()}</div>
+                  {isToday&&<div style={{width:4,height:4,borderRadius:"50%",background:"#FF8C61",margin:"1px auto 0"}}/>}
+                </th>
+              );})}
+            </tr>
+          </thead>
+          <tbody>
+            {HOURS.map(h=>{const isLate=h>=22||h<6;return(
+              <tr key={h} data-hour={h} style={{borderBottom:"1px solid #F3F3F3"}}>
+                <td style={{textAlign:"center",fontSize:11,fontWeight:600,color:isLate?"#D5D5D5":"#AAA",position:"sticky",left:0,background:isLate?"#FDFDFC":"white",zIndex:5,borderRight:"1px solid #F0F0F0",height:38,padding:0}}>{String(h).padStart(2,"0")}:00</td>
+                {weekDates.map((date,i)=>{
+                  const ds=fmt(date);const cell=slots[ds]?.[h]||{status:"none",memo:""};
+                  const info=getInfo(cell.status);const cellHasMemo=statuses.find(s=>s.key===cell.status)?.hasMemo;
+                  const isToday=ds===todayStr;const inPrev=isInPreview(ds,h);const isStart=isRangeStartCell(ds,h);
+                  const hasMemoText=cell.memo&&cell.memo.length>0;
+                  let cellBg=info.bg==="transparent"?(isToday?"#FFFCFA":"transparent"):info.bg;
+                  if(inPrev)cellBg=activeInfo.darkBg;
+                  const isDeleteTarget=deleteMode&&cell.status!=="none";
+                  return(
+                    <td key={i} className="sc" onClick={()=>handleCellClick(ds,h)} onMouseEnter={()=>handleCellHover(ds,h)}
+                      data-datestr={ds} data-hour={h}
+                      style={{textAlign:"center",cursor:deleteMode?(isDeleteTarget?"pointer":"default"):"pointer",padding:"1px",height:38,background:inPrev?activeInfo.darkBg:cellBg,borderLeft:"1px solid #F5F5F5",userSelect:"none",outline:isStart?"2px solid "+(deleteMode?"#D44":activeInfo.color):"none",outlineOffset:-2,borderRadius:isStart?4:0,position:"relative",opacity:deleteMode&&!isDeleteTarget&&cell.status==="none"?0.4:1}}>
+                      {inPrev?(<span style={{fontSize:16,fontWeight:700,color:activeInfo.color}}>{activeInfo.symbol}</span>)
+                      :cellHasMemo&&hasMemoText&&cell.status!=="none"?(
+                        <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",height:"100%"}}>
+                          <span style={{fontSize:9,fontWeight:700,color:info.color,lineHeight:1.2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:38,display:"block"}}>{cell.memo}</span>
+                        </div>
+                      ):(<span style={{fontSize:cell.status==="s1"?17:cell.status==="s2"?14:cell.status==="s4"?13:12,fontWeight:cell.status==="s1"?700:500,color:info.color}}>{info.symbol}</span>)}
+                      {deleteMode&&isDeleteTarget&&(<div style={{position:"absolute",top:0,right:1,fontSize:8,color:"#D44",fontWeight:900,opacity:0.6}}>×</div>)}
+                    </td>
+                  );
+                })}
+              </tr>
+            );})}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Bottom */}
+      <div style={{position:"sticky",bottom:0,background:deleteMode?"#FFF5F5":"white",borderTop:"1px solid #EDEDED",padding:"7px 12px",display:"flex",alignItems:"center",justifyContent:"space-between",boxShadow:"0 -1px 6px rgba(0,0,0,.03)",zIndex:50}}>
+        <div style={{fontSize:10,color:deleteMode?"#D44":"#BBB",fontWeight:deleteMode?700:400}}>{getInstruction()}</div>
+        <div style={{display:"flex",gap:4}}>
+          {weekStats.filter(s=>s.count>0).map(s=>(
+            <div key={s.key} style={{background:s.bg,borderRadius:6,padding:"3px 7px",fontSize:10,fontWeight:700,color:s.color}}>{s.symbol}{s.count}h</div>
+          ))}
+        </div>
+      </div>
+
+      {/* Memo Modal */}
+      {memoModal&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.3)",display:"flex",alignItems:"flex-end",justifyContent:"center",zIndex:200,padding:16}} onClick={e=>{if(e.target===e.currentTarget)skipMemo();}}>
+          <div style={{background:"white",borderRadius:"20px 20px 0 0",padding:"24px 20px 32px",width:"100%",maxWidth:480,animation:"slideUp .3s ease-out"}}>
+            <div style={{width:36,height:4,background:"#E0E0E0",borderRadius:2,margin:"0 auto 16px"}}/>
+            <div style={{fontSize:15,fontWeight:700,marginBottom:4,color:activeInfo.color}}>
+              {activeInfo.symbol} {memoModal.dateStr.slice(5).replace("-","月")}日 {memoModal.startH}:00 〜 {memoModal.endH+1}:00
+            </div>
+            <div style={{fontSize:12,color:"#999",marginBottom:16}}>予定の内容を入力（スキップもOK）</div>
+            <input value={memoText} onChange={e=>setMemoText(e.target.value)} placeholder="例：ネイル予約、友達とランチ…" autoFocus
+              style={{width:"100%",padding:"12px 14px",borderRadius:10,border:"1.5px solid #EDE8E3",fontSize:16,fontFamily:"inherit",outline:"none",boxSizing:"border-box",background:"#FAFAF8"}}
+              onKeyDown={e=>{if(e.key==="Enter")saveMemo();}}/>
+            <div style={{display:"flex",gap:8,marginTop:14}}>
+              <button onClick={skipMemo} style={{flex:1,padding:"11px 0",borderRadius:12,border:"1.5px solid #EDE8E3",background:"white",cursor:"pointer",fontSize:13,fontWeight:600,fontFamily:"inherit",color:"#999"}}>スキップ</button>
+              <button onClick={saveMemo} style={{flex:2,padding:"11px 0",borderRadius:12,border:"none",cursor:"pointer",background:"linear-gradient(135deg,"+activeInfo.color+","+activeInfo.color+"CC)",fontSize:13,fontWeight:700,fontFamily:"inherit",color:"white",boxShadow:"0 3px 12px "+activeInfo.color+"40"}}>保存する</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Status Editor */}
+      {showStatusEditor&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.3)",display:"flex",alignItems:"flex-end",justifyContent:"center",zIndex:200,padding:16}} onClick={e=>{if(e.target===e.currentTarget){setShowStatusEditor(false);setEditingStatus(null);}}}>
+          <div style={{background:"white",borderRadius:"20px 20px 0 0",padding:"24px 20px 32px",width:"100%",maxWidth:480,animation:"slideUp .3s ease-out",maxHeight:"75vh",overflow:"auto"}}>
+            <div style={{width:36,height:4,background:"#E0E0E0",borderRadius:2,margin:"0 auto 16px"}}/>
+            <div style={{fontSize:16,fontWeight:800,marginBottom:16}}>ステータスを編集</div>
+            {editingStatus?(
+              <div>
+                <div style={{fontSize:13,fontWeight:700,marginBottom:12,color:"#666"}}>「{editingStatus.label}」を編集</div>
+                <div style={{marginBottom:14}}>
+                  <div style={{fontSize:11,fontWeight:600,color:"#AAA",marginBottom:6}}>ラベル名</div>
+                  <input value={editingStatus.label} onChange={e=>setEditingStatus({...editingStatus,label:e.target.value})} style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #EDE8E3",fontSize:14,fontFamily:"inherit",outline:"none",boxSizing:"border-box"}}/>
+                </div>
+                <div style={{marginBottom:14}}>
+                  <div style={{fontSize:11,fontWeight:600,color:"#AAA",marginBottom:6}}>アイコン</div>
+                  <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                    {SYMBOL_OPTIONS.map(sym=>(
+                      <button key={sym} onClick={()=>setEditingStatus({...editingStatus,symbol:sym})} style={{width:36,height:36,borderRadius:8,border:editingStatus.symbol===sym?"2px solid "+editingStatus.color:"1.5px solid #EEE",background:editingStatus.symbol===sym?editingStatus.bg:"white",cursor:"pointer",fontSize:18,display:"flex",alignItems:"center",justifyContent:"center"}}>{sym}</button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{marginBottom:14}}>
+                  <div style={{fontSize:11,fontWeight:600,color:"#AAA",marginBottom:6}}>カラー</div>
+                  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                    {COLOR_OPTIONS.map(c=>(
+                      <button key={c} onClick={()=>setEditingStatus({...editingStatus,color:c,bg:c+"18",darkBg:c+"30"})} style={{width:32,height:32,borderRadius:"50%",border:editingStatus.color===c?"3px solid #333":"2px solid #EEE",background:c,cursor:"pointer"}}/>
+                    ))}
+                  </div>
+                </div>
+                <div style={{marginBottom:20}}>
+                  <button onClick={toggleHasMemo} style={{display:"flex",alignItems:"center",gap:8,padding:"10px 14px",borderRadius:10,border:"1.5px solid #EDE8E3",background:editingStatus.hasMemo?"#EDF3F8":"white",cursor:"pointer",fontFamily:"inherit",fontSize:13,fontWeight:600,width:"100%",color:editingStatus.hasMemo?"#6B8EAE":"#999"}}>
+                    <span style={{fontSize:16}}>{editingStatus.hasMemo?"✅":"⬜"}</span>メモ入力を有効にする
+                  </button>
+                </div>
+                <div style={{display:"flex",gap:8}}>
+                  <button onClick={()=>setEditingStatus(null)} style={{flex:1,padding:"11px 0",borderRadius:12,border:"1.5px solid #EDE8E3",background:"white",cursor:"pointer",fontSize:13,fontWeight:600,fontFamily:"inherit",color:"#999"}}>戻る</button>
+                  <button onClick={saveEditStatus} style={{flex:2,padding:"11px 0",borderRadius:12,border:"none",cursor:"pointer",background:"linear-gradient(135deg,#FF8C61,#FF6B3D)",fontSize:13,fontWeight:700,fontFamily:"inherit",color:"white"}}>保存</button>
+                </div>
+              </div>
+            ):(
+              <div>
+                <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                  {statuses.filter(s=>s.key!=="none").map(s=>(
+                    <div key={s.key} onClick={()=>startEditStatus(s)} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",borderRadius:10,background:"#FAFAF8",cursor:"pointer"}}>
+                      <span style={{fontSize:22,color:s.color,width:30,textAlign:"center"}}>{s.symbol}</span>
+                      <div style={{flex:1}}>
+                        <div style={{fontSize:14,fontWeight:700,color:s.color}}>{s.label}</div>
+                        <div style={{fontSize:10,color:"#BBB"}}>{s.hasMemo?"📝 メモ入力あり":"範囲選択のみ"}</div>
+                      </div>
+                      <span style={{fontSize:12,color:"#CCC"}}>編集 ›</span>
+                    </div>
+                  ))}
+                </div>
+                <button onClick={()=>{setShowStatusEditor(false);setEditingStatus(null);}} style={{width:"100%",marginTop:16,padding:"11px 0",borderRadius:12,border:"none",background:"#F5F0EB",cursor:"pointer",fontSize:13,fontWeight:600,fontFamily:"inherit",color:"#999"}}>閉じる</button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.render(<App/>,document.getElementById("root"));
+</script>
+</body>
+</html>
